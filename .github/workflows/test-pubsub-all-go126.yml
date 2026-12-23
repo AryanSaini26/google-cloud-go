@@ -1,0 +1,32 @@
+name: Verify test-pubsub-all-go126
+on:
+  push:
+    branches: [test-pubsub-all-go126]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: pubsub/v2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Run PubSub v2 full module with race checks
+        run: |
+          set -o pipefail
+          go test -race -json ./... > /tmp/pubsub.json || { grep -E '"Action":"fail"|--- FAIL|panic:' /tmp/pubsub.json | tail -30; exit 1; }
+          python3 - <<'PY'
+          import collections,json
+          tests=[e for e in map(json.loads,open("/tmp/pubsub.json")) if 'Test' in e and e["Action"] in ("pass","skip","fail")]
+          print(collections.Counter(e["Action"] for e in tests))
+          print([e["Test"] for e in tests if e["Action"]=="skip"][:35])
+          PY
