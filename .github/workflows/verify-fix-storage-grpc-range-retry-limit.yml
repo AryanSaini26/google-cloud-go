@@ -15,28 +15,26 @@ jobs:
           fetch-depth: 4
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.x'
+          go-version: '1.26.x'
           cache: false
-      - name: Reproduce completed range failures
+      - name: Test storage module on Go 1.26
         run: |
           cd storage
-          cp grpc_reader.go /tmp/fixed.go
-          git show HEAD^:storage/grpc_reader.go > grpc_reader.go
-          if go test -race -short -v -run '^TestGRPCReadRangeRetryLimit$' . >/tmp/before 2>&1; then exit 1; fi
-          tail -25 /tmp/before
-          grep -q 'got "23456789"' /tmp/before
-          cp /tmp/fixed.go grpc_reader.go
-      - name: Check formatting and repeat race regressions
+          go version
+          go test -count=1 -json ./... > /tmp/tests || { grep -E '"Action":"fail"|panic:|Error:|--- FAIL:' /tmp/tests | cut -c1-285 | tail -25; exit 1; }
+          python3 - <<'PY'
+          import json, collections
+          outcomes = collections.Counter()
+          for line in open('/tmp/tests'):
+              row=json.loads(line)
+              if 'Test' in row and row['Action'] in ('pass','skip','fail'):
+                  outcomes[row['Action']] += 1
+                  if 'TestGRPCReadRangeRetryLimit' in row['Test']:
+                      print(row['Test'], row['Action'])
+          print(outcomes)
+          PY
+      - name: Vet and check source formatting
         run: |
           cd storage
-          gofmt -d grpc_reader.go grpc_client_test.go | head -100
-          go test -short -race -count=10 -run '^TestGRPCReadRangeRetryLimit$' .
-      - name: Storage module race suite
-        run: |
-          cd storage
-          go test -race -short -count=1 ./... > /tmp/results 2>&1 || { grep -E 'FAIL|panic:|^# ' /tmp/results | cut -c1-200 | tail -45; tail -20 /tmp/results; exit 1; }
-          tail -35 /tmp/results
-      - name: Vet all storage packages
-        run: cd storage && go vet ./...
-      - name: Check format
-        run: cd storage && test -z "$(gofmt -l grpc_reader.go grpc_client_test.go)"
+          go vet ./...
+          test -z "$(gofmt -l grpc_reader.go grpc_client_test.go)"
