@@ -1,0 +1,43 @@
+name: Verify test-preserve-partial-ack-results
+on:
+  push:
+    branches: [test-preserve-partial-ack-results]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: pubsub/v2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Reproduce partial results on main
+        run: |
+          git restore --source=ee4f0e52b9ef90eab07036e6ba4b3751910235ae -- iterator.go
+          if go test -run '^TestExactlyOnceProcessRequests$' . >/tmp/base.log 2>&1; then exit 1; fi
+          tail -35 /tmp/base.log
+          grep -F 'FAIL: TestExactlyOnceProcessRequests/MixedSuccessFailureAcks/Unavailable' /tmp/base.log
+          grep -F 'FAIL: TestExactlyOnceProcessRequests/MixedSuccessFailureAcks/InvalidArgument' /tmp/base.log
+          git restore --source=HEAD -- iterator.go
+      - name: Check classifier with race detector
+        run: |
+          git diff --check ee4f0e52b9ef90eab07036e6ba4b3751910235ae HEAD -- .
+          gofmt -d iterator.go iterator_test.go
+          test -z "$(gofmt -l iterator.go iterator_test.go)"
+          go test -race -run '^TestExactlyOnceProcessRequests$' -count=10 .
+      - name: Test PubSub module
+        run: |
+          go test -short ./...
+          go vet ./...
+      - name: Run package with race detector
+        run: |
+          go test -race -short .
