@@ -7,7 +7,11 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.x', '1.27.x']
     steps:
       - uses: actions/checkout@v6
         with:
@@ -15,26 +19,44 @@ jobs:
           fetch-depth: 4
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.x'
+          go-version: '${{ matrix.go }}'
           cache: false
-      - name: Test storage module on Go 1.26
-        run: |
-          cd storage
-          go version
-          go test -count=1 -json ./... > /tmp/tests || { grep -E '"Action":"fail"|panic:|Error:|--- FAIL:' /tmp/tests | cut -c1-285 | tail -25; exit 1; }
-          python3 - <<'PY'
-          import json, collections
-          outcomes = collections.Counter()
-          for line in open('/tmp/tests'):
-              row=json.loads(line)
-              if 'Test' in row and row['Action'] in ('pass','skip','fail'):
-                  outcomes[row['Action']] += 1
-                  if 'TestGRPCReadRangeRetryLimit' in row['Test']:
-                      print(row['Test'], row['Action'])
-          print(outcomes)
-          PY
-      - name: Vet and check source formatting
+      - name: Vet and check formatting
         run: |
           cd storage
           go vet ./...
           test -z "$(gofmt -l grpc_reader.go grpc_client_test.go)"
+      - name: Compare environment-dependent tests on upstream
+        run: |
+          cd storage
+          cp grpc_reader.go /tmp/fixed.go
+          cp grpc_client_test.go /tmp/fixed_test.go
+          git show ee4f0e52b9ef90eab07036e6ba4b3751910235ae:storage/grpc_reader.go > grpc_reader.go
+          git show ee4f0e52b9ef90eab07036e6ba4b3751910235ae:storage/grpc_client_test.go > grpc_client_test.go
+          go test -race -short -count=1 -run '^Test(DirectPathDiagnostic|AppendableWriteUnsupported)$' . || echo "Upstream test failure without a metadata host"
+          cp /tmp/fixed.go grpc_reader.go
+          cp /tmp/fixed_test.go grpc_client_test.go
+          git diff --exit-code
+      - name: Run all storage packages with a local metadata host
+        env:
+          GCE_METADATA_HOST: 127.0.0.1:18558
+        run: |
+          cd storage
+          cat > /tmp/metadata.py <<'PY'
+          from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  self.send_response(200)
+                  self.send_header('Metadata-Flavor','Google')
+                  self.end_headers()
+                  self.wfile.write(b'local-test')
+          ThreadingHTTPServer(('127.0.0.1',18558),Handler).serve_forever()
+          PY
+          python3 /tmp/metadata.py >/dev/null 2>&1 &
+          trap 'kill $!' EXIT
+          mode=-short
+          if [[ "$(go env GOVERSION)" == go1.26.* ]]; then mode=; fi
+          go test -race $mode -count=1 -v ./... > /tmp/suite 2>&1 || { grep -B3 -A6 -E 'FAIL:|panic:|^# ' /tmp/suite | cut -c1-210 | head -100; exit 1; }
+          grep -E '^ok|PASS: TestGRPCReadRangeRetryLimit' /tmp/suite
+          grep -c -- '--- PASS:' /tmp/suite || true
+          grep -c -- '--- SKIP:' /tmp/suite || true
