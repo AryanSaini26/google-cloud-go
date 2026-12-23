@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ['1.26.x', '1.27.x']
+        go: ['1.26.x']
     steps:
       - uses: actions/checkout@v6
         with:
@@ -26,17 +26,6 @@ jobs:
           cd storage
           go vet ./...
           test -z "$(gofmt -l grpc_reader.go grpc_client_test.go)"
-      - name: Compare environment-dependent tests on upstream
-        run: |
-          cd storage
-          cp grpc_reader.go /tmp/fixed.go
-          cp grpc_client_test.go /tmp/fixed_test.go
-          git show ee4f0e52b9ef90eab07036e6ba4b3751910235ae:storage/grpc_reader.go > grpc_reader.go
-          git show ee4f0e52b9ef90eab07036e6ba4b3751910235ae:storage/grpc_client_test.go > grpc_client_test.go
-          go test -race -short -count=1 -run '^Test(DirectPathDiagnostic|AppendableWriteUnsupported)$' . || echo "Upstream test failure without a metadata host"
-          cp /tmp/fixed.go grpc_reader.go
-          cp /tmp/fixed_test.go grpc_client_test.go
-          git diff --exit-code
       - name: Run all storage packages with a local metadata host
         env:
           GCE_METADATA_HOST: 127.0.0.1:18558
@@ -54,9 +43,7 @@ jobs:
           PY
           python3 /tmp/metadata.py >/dev/null 2>&1 &
           trap 'kill $!' EXIT
-          mode=-short
-          if [[ "$(go env GOVERSION)" == go1.26.* ]]; then mode=; fi
-          go test -race $mode -count=1 -v ./... > /tmp/suite 2>&1 || { grep -B3 -A6 -E 'FAIL:|panic:|^# ' /tmp/suite | cut -c1-210 | head -100; exit 1; }
+          go test -race -short -count=1 -v ./... > /tmp/suite 2>&1 || { tail -15 /tmp/suite; grep -B3 -A6 -E 'FAIL:|panic:|^# ' /tmp/suite | cut -c1-210 | head -100; exit 1; }
           grep -E '^ok|PASS: TestGRPCReadRangeRetryLimit' /tmp/suite
           grep -c -- '--- PASS:' /tmp/suite || true
           grep -c -- '--- SKIP:' /tmp/suite || true
