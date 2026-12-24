@@ -2008,7 +2008,10 @@ func (s *rangeRetryServer) response(offset, limit int64) (*storagepb.ReadObjectR
 	if offset > size {
 		return nil, status.Error(codes.OutOfRange, "offset past object")
 	}
-	end := offset + rangeReaderRemain(size, offset, limit)
+	end := size
+	if limit > 0 {
+		end = min(size, offset+limit)
+	}
 	obj := &storagepb.Object{Size: size, Generation: reopenTestGeneration}
 	if !s.unfinalized {
 		obj.FinalizeTime = timestamppb.Now()
