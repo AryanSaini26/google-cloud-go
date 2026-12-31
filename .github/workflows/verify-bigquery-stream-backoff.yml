@@ -1,0 +1,46 @@
+name: BigQuery Storage retry verification
+on:
+  push:
+    branches: [verify-bigquery-stream-backoff]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: bigquery
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Formatting
+        run: |
+          go version
+          gofmt -d storage_iterator{,_test}.go
+          test -z "$(gofmt -l storage_iterator{,_test}.go)"
+      - name: Reproduce on parent with the old by-value signature
+        run: |
+          git restore --source=d2951911355fd1aa44e903a98802d7d100eeb586 storage_iterator.go
+          sed -i 's/handleProcessStreamError("stream", \&bo,/handleProcessStreamError("stream", bo,/' storage_iterator_test.go
+          if go test -short -run '^TestStorageIteratorBackoff$' . > /tmp/before 2>&1; then exit 1; fi
+          tail -25 /tmp/before
+          grep 'retry 1: backoff' /tmp/before
+          git restore storage_iterator{,_test}.go
+      - name: All BigQuery module unit tests
+        if: always()
+        run: |
+          git restore storage_iterator{,_test}.go
+          go test -short -count=1 ./...
+      - name: Vet
+        if: always()
+        run: go vet ./...
+      - name: Race test both stream retry paths
+        if: always()
+        run: go test -short -race -count=100 -run '^TestStorageIterator(Backoff|Retry)$' .
