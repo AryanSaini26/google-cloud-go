@@ -1,0 +1,27 @@
+name: BigQuery full module tests
+on:
+  push:
+    branches: [test-bigquery-module-backoff]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: bigquery
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Run the entire module without live Google Cloud credentials
+        run: go test -count=1 ./...
+      - name: Check remaining packages for races
+        if: always()
+        run: go test -race -short -count=1 ./...
